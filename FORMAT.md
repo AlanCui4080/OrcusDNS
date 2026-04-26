@@ -1,0 +1,3 @@
+- Use {} initialization rather than parenthesized () initialization, except in calling delegating constructor
+- All constants, both runtime and compile-time, initialize them within the class declaration.
+- Every class should have a lock, in multi-thread situation, it's shared_mutex, in single-thread situation it's mutex
