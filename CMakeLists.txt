@@ -14,8 +14,9 @@ find_package(Boost REQUIRED)
 find_package(spdlog REQUIRED)
 
 set(ORCUSDNS_SOURCES
-    main.cpp
-    server.cpp
+    src/main.cpp
+    src/resolver.cpp
+    src/server.cpp
 )
 
 add_executable(orcusdnsd ${ORCUSDNS_SOURCES})
