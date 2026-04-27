@@ -69,9 +69,45 @@ namespace orcusdns
         "sizeof struct dns_header is not equal to 12 bytes, is that packed?"
     );
 
+    enum dns_type
+    {
+        A  = 1,
+        NS = 2,
+        // MD    = 3, obsoleted by RFC 973
+        // MF    = 4, obsoleted by RFC 973
+        CNAME = 5,
+        SOA   = 6,
+        // MB    = 7, unlikely to be ever adopted, RFC2505
+        // MG    = 8, unlikely to be ever adopted, RFC2505
+        // MR    = 9, unlikely to be ever adopted, RFC2505
+        // _NULL = 10, obsoleted by RFC 1035
+        // WKS   = 11, obsoleted by RFC 1123
+        PTR = 12,
+        // HINFO = 13, few used, RFC 8482
+        // MINFO = 14, unlikely to be ever adopted, RFC2505
+        MX  = 15,
+        TXT = 16,
+
+        AAAA = 28,
+
+        // AXFR  = 252, we will not implement it yet
+        // MAILB = 253, unlikely to be ever adopted, RFC2505
+        // MAILA = 254, obsoleted by RFC 973
+        ALL = 255, // RFC 8482
+
+    };
+
+    enum dns_class
+    {
+        IN = 1,
+        CS = 2,
+        CH = 3,
+        HS = 4,
+    };
+
     struct question_infix
     {
-        big_uint16_t qname;
+        big_uint16_t qtype;
         big_uint16_t qclass;
     };
     static_assert(
@@ -81,7 +117,7 @@ namespace orcusdns
 
     struct record_infix
     {
-        big_uint16_t type;
+        big_uint16_t rtype;
         big_uint16_t rclass; // RFC cannonical name is CLASS, but it's a key word in C++
         big_uint16_t ttl;
         big_uint16_t rdlength;

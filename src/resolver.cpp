@@ -128,8 +128,11 @@ void resolver::resolve(uint8_t* buffer, size_t len)
 
     try
     {
-        auto qname = name{ buffer, buffer + sizeof(dns_header), len };
+        auto qname  = name{ buffer, buffer + sizeof(dns_header), len };
+        auto qinfix = reinterpret_cast<question_infix*>(qname.end());
         spdlog::debug("qdname is parsed as {}", qname.to_string());
+        spdlog::debug("qtype is parsed as {}", qinfix->qtype.value());
+        spdlog::debug("qclass is parsed as {}", qinfix->qclass.value());
     }
     catch (const std::exception& e)
     {
