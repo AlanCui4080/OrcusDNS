@@ -69,40 +69,42 @@ namespace orcusdns
         "sizeof struct dns_header is not equal to 12 bytes, is that packed?"
     );
 
-    enum dns_type
+    enum dns_type : uint16_t
     {
-        A  = 1,
-        NS = 2,
+        TYPE_A  = 1,
+        TYPE_NS = 2,
         // MD    = 3, obsoleted by RFC 973
         // MF    = 4, obsoleted by RFC 973
-        CNAME = 5,
-        SOA   = 6,
+        TYPE_CNAME = 5,
+        TYPE_SOA   = 6,
         // MB    = 7, unlikely to be ever adopted, RFC2505
         // MG    = 8, unlikely to be ever adopted, RFC2505
         // MR    = 9, unlikely to be ever adopted, RFC2505
         // _NULL = 10, obsoleted by RFC 1035
         // WKS   = 11, obsoleted by RFC 1123
-        PTR = 12,
+        TYPE_PTR = 12,
         // HINFO = 13, few used, RFC 8482
         // MINFO = 14, unlikely to be ever adopted, RFC2505
-        MX  = 15,
-        TXT = 16,
+        TYPE_MX  = 15,
+        TYPE_TXT = 16,
 
-        AAAA = 28,
+        TYPE_AAAA = 28,
 
         // AXFR  = 252, we will not implement it yet
         // MAILB = 253, unlikely to be ever adopted, RFC2505
         // MAILA = 254, obsoleted by RFC 973
-        ALL = 255, // RFC 8482
+        TYPE_ALL = 255, // RFC 8482, let's just consider is as IN, // TODO
 
     };
 
-    enum dns_class
+    enum dns_class : uint16_t
     {
-        IN = 1,
-        CS = 2,
-        CH = 3,
-        HS = 4,
+        CLASS_IN = 1,
+        CLASS_CS = 2,
+        CLASS_CH = 3,
+        CLASS_HS = 4,
+
+        CLASS_ALL = 255, // let's just consider is as IN, // TODO
     };
 
     struct question_infix
@@ -112,7 +114,7 @@ namespace orcusdns
     };
     static_assert(
         sizeof(question_infix) == 4,
-        "sizeof struct question_infix is not equal to 12 bytes, is that packed?"
+        "sizeof struct question_infix is not equal to 4 bytes, is that packed?"
     );
 
     struct record_infix
@@ -124,6 +126,18 @@ namespace orcusdns
     };
     static_assert(
         sizeof(record_infix) == 8,
-        "sizeof struct record_infix is not equal to 12 bytes, is that packed?"
+        "sizeof struct record_infix is not equal to 8 bytes, is that packed?"
+    );
+
+    struct soa_postfix
+    {
+        big_uint16_t serial;
+        big_uint16_t refresh;
+        big_uint16_t retry;
+        big_uint16_t minimum;
+    };
+    static_assert(
+        sizeof(soa_postfix) == 8,
+        "sizeof struct soa_postfix is not equal to 8 bytes, is that packed?"
     );
 } // namespace orcusdns

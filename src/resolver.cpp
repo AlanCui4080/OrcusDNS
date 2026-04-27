@@ -1,13 +1,23 @@
 #include "resolver.hpp"
+#include <algorithm>
+#include <boost/asio/ip/address.hpp>
+#include <boost/asio/ip/address_v6.hpp>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <memory>
+#include <mutex>
+#include <ranges>
+#include <shared_mutex>
 #include <spdlog/fmt/bin_to_hex.h>
 #include <spdlog/spdlog.h>
 
 #include "message.hpp"
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 
 using namespace orcusdns;
 
@@ -17,7 +27,7 @@ name::name(uint8_t* message, uint8_t* name_ptr, size_t message_len)
     {
         if (*name_ptr > 63)
         {
-            // 4.1.4. Message compression
+            // 4.1.4. Message_zone_storage compression
             if ((*name_ptr & 0b11000000) != 0b11000000)
                 throw std::logic_error("unsupported compression scheme");
 
@@ -51,7 +61,7 @@ name::name(uint8_t* message, uint8_t* name_ptr, size_t message_len)
     _endp = name_ptr + 1;
 }
 
-std::string name::to_string()
+const std::string& name::to_string() const
 {
     return _name;
 }
@@ -64,18 +74,46 @@ uint8_t* name::end()
 resolver::resolver(config& config)
     : _config(config)
 {
+    std::unique_lock              lock{ _mutex };
+    std::vector<orcusdns::record> root_list;
     for (char i = 'a'; i <= 'm'; i++)
     {
         auto root_server_string4 = config.get<std::string>("dns.root." + std::string{ i } + ".v4");
         auto root_server_string6 = config.get<std::string>("dns.root." + std::string{ i } + ".v6");
 
-        asio::ip::make_address(root_server_string4);
+        record_infix infix_soa{ dns_type::TYPE_SOA, dns_class::CLASS_IN, -1, sizeof(record::soa) };
+        record::soa  soa{ name{ std::string{ i } + "root-servers.net." },
+                          name{ "" },
+                          soa_postfix{ -1, -1, -1, -1 } };
+
+        record_infix infix_a{ dns_type::TYPE_A, dns_class::CLASS_IN, -1, sizeof(record::soa) };
+        record::a    a = asio::ip::make_address_v4(root_server_string4).to_bytes();
+
+        record_infix infix_aaaa{ dns_type::TYPE_AAAA, dns_class::CLASS_IN, -1, sizeof(record::soa) };
+        record::aaaa aaaa = asio::ip::make_address_v6(root_server_string6).to_bytes();
+
+        // record       record{ ".", std::move(soa), std::move(infix) };
+        root_list.emplace_back(".", std::move(soa), std::move(infix_soa));
+        root_list.emplace_back(".", std::move(a), std::move(infix_a));
+        root_list.emplace_back(".", std::move(aaaa), std::move(infix_aaaa));
     }
+
+    rwlock_t storage_lock{ _zone_storage_mutex };
+    _zone_storage.emplace(
+        std::piecewise_construct,
+        std::forward_as_tuple("."),
+        std::forward_as_tuple(
+            std::piecewise_construct,
+            std::forward_as_tuple(),
+            std::forward_as_tuple(std::move(root_list))
+        )
+    );
 }
 
-void resolver::resolve(uint8_t* buffer, size_t len)
+resolver::zone_t resolver::resolve(uint8_t* buffer, size_t len)
 {
-    auto header_ptr = reinterpret_cast<dns_header*>(buffer);
+    auto header_ptr   = reinterpret_cast<dns_header*>(buffer);
+    header_ptr->rcode = dns_rcode::NOERROR;
 
     if (header_ptr->aa || header_ptr->tc || header_ptr->qr || header_ptr->ancount ||
         header_ptr->nscount)
@@ -103,14 +141,10 @@ void resolver::resolve(uint8_t* buffer, size_t len)
 
         spdlog::debug("resolver::query: {}", spdlog::to_hex(buffer, buffer + len));
 
-        header_ptr->rcode = dns_rcode::FORMERR;
-        return;
+        throw std::overflow_error("malformed DNS datagram");
     }
-
     if (header_ptr->arcount)
-    {
         spdlog::debug("arcount: ID 0x{:X} has additional records, ignored", header_ptr->id.value());
-    }
 
     if (header_ptr->qdcount != 1)
     {
@@ -122,22 +156,107 @@ void resolver::resolve(uint8_t* buffer, size_t len)
         );
         spdlog::debug("resolver::query: {}", spdlog::to_hex(buffer, buffer + len));
 
-        header_ptr->rcode = dns_rcode::NOTIMP;
-        return;
+        throw std::runtime_error("unsupported DNS query, qdcount != 1");
     }
 
-    try
+    auto qname  = name{ buffer, buffer + sizeof(dns_header), len };
+    auto qinfix = reinterpret_cast<question_infix*>(qname.end());
+
+    spdlog::debug("qdname is parsed as {}", qname.to_string());
+    spdlog::debug("qtype is parsed as {}", qinfix->qtype.value());
+    spdlog::debug("qclass is parsed as {}", qinfix->qclass.value());
+
+    if (qinfix->qclass == dns_class::CLASS_ALL)
+        qinfix->qclass = dns_class::CLASS_IN;
+
+    if (qinfix->qtype == dns_type::TYPE_ALL)
+        qinfix->qtype = dns_type::TYPE_A;
+
+    if (qinfix->qclass != dns_class::CLASS_IN)
+        throw std::runtime_error("unsupported DNS query, class != INTERNET or ALL");
+
+    return _nested_resolve_zone(qname.to_string());
+}
+
+resolver::zone_t resolver::_nested_resolve_zone(const std::string& name)
+{
+    lock_t rr_storage_lock{ _zone_storage_mutex };
+    auto   rr_list_it = _zone_storage.find(name);
+    if (rr_list_it == _zone_storage.end() || rr_list_it->second.second.empty())
     {
-        auto qname  = name{ buffer, buffer + sizeof(dns_header), len };
-        auto qinfix = reinterpret_cast<question_infix*>(qname.end());
-        spdlog::debug("qdname is parsed as {}", qname.to_string());
-        spdlog::debug("qtype is parsed as {}", qinfix->qtype.value());
-        spdlog::debug("qclass is parsed as {}", qinfix->qclass.value());
+        // this domain is not cached, do nested query
+        if (name == ".")
+        {
+            assert("_zone_storage have no soa record for root zone" && 0);
+        }
+
+        auto parent_zone_it = _nested_resolve_zone(name.substr(name.find('.') + 1));
+        auto parent_zone_list_soa_view =
+            std::views::filter(parent_zone_it.second->second.second, [](const record& r) {
+                return r.type() == dns_type::TYPE_SOA;
+            });
+
+        for (const auto& v : parent_zone_list_soa_view)
+        {
+            auto     parent_soa_server_rr_list_it = _zone_storage.find(v.name());
+            auto&    parent_soa_server_rr_list    = parent_soa_server_rr_list_it->second.second;
+            rolock_t parent_soa_server_rr_list_lock{ parent_soa_server_rr_list_it->second.first };
+
+            auto parent_soa_server_a_record_list =
+                std::views::filter(parent_soa_server_rr_list, [](const record& r) {
+                    return r.type() == dns_type::TYPE_A;
+                });
+
+            auto parent_soa_server_aaaa_record_list =
+                std::views::filter(parent_soa_server_rr_list, [](const record& r) {
+                    return r.type() == dns_type::TYPE_AAAA;
+                });
+
+            if (!parent_soa_server_aaaa_record_list.empty())
+            {
+                // TODO some dns query to get current zone SOA and A and AAAA
+                //
+                if (1 /*succeed*/)
+                    break;
+            }
+            if (!parent_soa_server_a_record_list.empty())
+            {
+                // TODO some dns query to get current zone SOA and A and AAAA
+                //
+                if (1 /*succeed*/)
+                    break;
+            }
+        }
+        // we now should have SOA and A/AAA on _zone_storage, so just do resolve again
+        return _nested_resolve_zone(name);
     }
-    catch (const std::exception& e)
+    else
     {
-        spdlog::error("resolver::resolver: name resolve exception: {}", e.what());
-        header_ptr->rcode = dns_rcode::FORMERR;
-        return;
+        auto& rr_list = rr_list_it->second.second;
+        if (std::ranges::any_of(rr_list, &record::is_expired))
+        {
+            rwlock_t rr_list_lock{ rr_list_it->second.first };
+            // erase the expired rr
+            std::erase_if(rr_list, [](const record& r) { return r.is_expired(); });
+
+            // moved to cleaning thread
+            // if (rr_list.empty())
+            // {
+            //     upgrade_to_rwlock rw_rr_storage_lock{ rr_storage_lock };
+            //     rr_list_lock.unlock();
+            //     // so, all rr on this zone is expired and erased by us
+            //     _zone_storage.erase(rr_list_it);
+
+            //     return _nested_resolve_zone(name);
+            // }
+
+            if (rr_list.empty())
+            {
+                // list is empty due to erasing, just do nesting
+                return _nested_resolve_zone(name);
+            }
+        }
+
+        return { lock_t{ rr_list_it->second.first }, rr_list_it };
     }
 }

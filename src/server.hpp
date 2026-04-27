@@ -37,7 +37,6 @@ namespace orcusdns
 
     private:
         std::mutex _mutex;
-
         config& _config;
         // clang-format off
         const uint64_t _thread_num = _config.get<uint64_t>("server.thread_num");
