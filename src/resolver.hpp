@@ -20,6 +20,7 @@ namespace orcusdns
     {
     private:
         std::string _name;
+        uint8_t* _endp;
 
     public:
         name()  = delete;
@@ -27,14 +28,8 @@ namespace orcusdns
 
         name(uint8_t* message, uint8_t* name, size_t message_len);
 
-        operator std::string() noexcept
-        {
-            return _name;
-        }
-        operator const std::string() const noexcept
-        {
-            return _name;
-        }
+        std::string to_string();
+        uint8_t* end();
     };
 
     class record

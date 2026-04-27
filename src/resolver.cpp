@@ -28,7 +28,7 @@ name::name(uint8_t* message, uint8_t* name_ptr, size_t message_len)
 
             auto compression_source_name = name{ message, compression_source_ptr, message_len };
 
-            _name.append(compression_source_name);
+            _name.append(compression_source_name.to_string());
 
             //             In this scheme, an entire domain name or a list of labels at
             // the end of a domain name is replaced with a pointer to a prior occurance
@@ -47,6 +47,18 @@ name::name(uint8_t* message, uint8_t* name_ptr, size_t message_len)
         name_ptr += (*name_ptr + 1);
 
     } while (*name_ptr > 0 && name_ptr < message + message_len);
+
+    _endp = name_ptr + 1;
+}
+
+std::string name::to_string()
+{
+    return _name;
+}
+
+uint8_t* name::end()
+{
+    return _endp;
 }
 
 resolver::resolver(config& config)
@@ -117,7 +129,7 @@ void resolver::resolve(uint8_t* buffer, size_t len)
     try
     {
         auto qname = name{ buffer, buffer + sizeof(dns_header), len };
-        spdlog::debug("qdname is parsed as {}", static_cast<std::string>(qname));
+        spdlog::debug("qdname is parsed as {}", qname.to_string());
     }
     catch (const std::exception& e)
     {
