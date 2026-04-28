@@ -59,11 +59,27 @@ namespace orcusdns
             soa(name&& mname, name&& rname, soa_postfix&& postfix);
         };
 
-        using a    = std::array<uint8_t, 4>;
+        class ns
+        {
+        private:
+            name _nsdame;
+
+        public:
+            ns()  = delete;
+            ~ns() = default;
+            ns(name&&);
+
+            big_uint16_t serialized_len();
+        };
+
+        using a = std::array<uint8_t, 4>;
+        static_assert(sizeof(a) == 4);
+
         using aaaa = std::array<uint8_t, 16>;
+        static_assert(sizeof(aaaa) == 16);
         // TODO
 
-        using data_t     = std::variant<soa, a, aaaa>;
+        using data_t     = std::variant<ns, a, aaaa>;
         using address4_t = asio::ip::address_v4;
         using address6_t = asio::ip::address_v6;
 
@@ -92,7 +108,7 @@ namespace orcusdns
         using locked_rr_list_t = std::pair<std::shared_mutex, std::vector<record>>;
 
     private:
-        config&    _config;
+        config& _config;
 
         // note: an SOA record must be inserted with A AAA record before unlock the mutex, also,
         // they should be expired at the same time.

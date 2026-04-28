@@ -78,10 +78,8 @@ resolver::resolver(config& config)
         auto root_server_string4 = config.get<std::string>("dns.root." + std::string{ i } + ".v4");
         auto root_server_string6 = config.get<std::string>("dns.root." + std::string{ i } + ".v6");
 
-        record::soa  soa{ name{ std::string{ i } + "root-servers.net." },
-                          name{ "" },
-                          soa_postfix{ -1, -1, -1, -1, -1 } };
-        record_infix infix_soa{ dns_type::TYPE_SOA, dns_class::CLASS_IN, -1, sizeof(soa) };
+        record::ns   ns{ std::string{ i } + "root-servers.net." };
+        record_infix infix_ns{ dns_type::TYPE_NS, dns_class::CLASS_IN, -1, ns.serialized_len() };
 
         record::a    a = asio::ip::make_address_v4(root_server_string4).to_bytes();
         record_infix infix_a{ dns_type::TYPE_A, dns_class::CLASS_IN, -1, sizeof(a) };
@@ -90,7 +88,7 @@ resolver::resolver(config& config)
         record_infix infix_aaaa{ dns_type::TYPE_AAAA, dns_class::CLASS_IN, -1, sizeof(aaaa) };
 
         // record       record{ ".", std::move(soa), std::move(infix) };
-        root_list.emplace_back(".", std::move(soa), std::move(infix_soa));
+        root_list.emplace_back(".", std::move(ns), std::move(infix_ns));
         root_list.emplace_back(".", std::move(a), std::move(infix_a));
         root_list.emplace_back(".", std::move(aaaa), std::move(infix_aaaa));
     }
@@ -116,6 +114,7 @@ resolver::resolver(config& config)
                 rr_list_mutex.lock_shared();
                 if (std::ranges::any_of(rr_list, &record::is_expired))
                 {
+                    rr_list_mutex.unlock_shared();
                     std::unique_lock ulock(rr_list_mutex);
                     std::erase_if(rr_list, [](const record& r) { return r.is_expired(); });
                 }
@@ -217,7 +216,6 @@ resolver::zone_t resolver::_nested_resolve_zone(const std::string& name)
         current_rr_list_mutex.lock_shared();
         if (!current_rr_list.empty())
         {
-            auto& [current_rr_list_mutex, current_rr_list] = rr_list_it.value()->second;
             if (std::ranges::any_of(current_rr_list, &record::is_expired))
             {
                 current_rr_list_mutex.unlock_shared();
@@ -249,53 +247,53 @@ resolver::zone_t resolver::_nested_resolve_zone(const std::string& name)
         // this domain is not cached, do nested query
         if (name == ".")
         {
-            assert(0 && "_zone_storage have no soa record for root zone");
+            assert(0 && "_zone_storage have no ns record for root zone");
         }
 
         auto parent_zone_it = _nested_resolve_zone(name.substr(name.find('.') + 1));
         auto& [parent_zone_rr_list_mutex, parent_zone_rr_list] = parent_zone_it.second->second;
-        auto parent_zone_rr_list_soa_view =
+        auto parent_zone_rr_list_ns_view =
             std::views::filter(parent_zone_rr_list, [](const record& r) {
-                return r.type() == dns_type::TYPE_SOA;
+                return r.type() == dns_type::TYPE_NS;
             });
 
-        for (const auto& v : parent_zone_rr_list_soa_view)
+        for (const auto& v : parent_zone_rr_list_ns_view)
         {
-            auto parent_soa_server_rr_list_it = _get_zone_it(v.name());
-            if (!parent_soa_server_rr_list_it.has_value())
-                assert(0 && "a SOA record have no matched A or AAAA record for server");
+            auto parent_ns_server_rr_list_it = _get_zone_it(v.name());
+            if (!parent_ns_server_rr_list_it.has_value())
+                assert(0 && "a NS record have no matched A or AAAA record for server");
 
-            auto& [parent_soa_server_rr_list_mutex, parent_soa_server_rr_list] =
-                parent_soa_server_rr_list_it.value()->second;
+            auto& [parent_ns_server_rr_list_mutex, parent_ns_server_rr_list] =
+                parent_ns_server_rr_list_it.value()->second;
 
-            std::shared_lock parent_soa_server_rr_list_lock{ parent_soa_server_rr_list_mutex };
+            std::shared_lock parent_ns_server_rr_list_lock{ parent_ns_server_rr_list_mutex };
 
-            auto parent_soa_server_a_record_list =
-                std::views::filter(parent_soa_server_rr_list, [](const record& r) {
+            auto parent_ns_server_a_record_list =
+                std::views::filter(parent_ns_server_rr_list, [](const record& r) {
                     return r.type() == dns_type::TYPE_A;
                 });
 
-            auto parent_soa_server_aaaa_record_list =
-                std::views::filter(parent_soa_server_rr_list, [](const record& r) {
+            auto parent_ns_server_aaaa_record_list =
+                std::views::filter(parent_ns_server_rr_list, [](const record& r) {
                     return r.type() == dns_type::TYPE_AAAA;
                 });
 
-            if (!parent_soa_server_aaaa_record_list.empty())
+            if (!parent_ns_server_aaaa_record_list.empty())
             {
-                // TODO some dns query to get current zone SOA and A and AAAA
+                // TODO some dns query to get current zone NS and A and AAAA
                 //
                 if (1 /*succeed*/)
                     break;
             }
-            if (!parent_soa_server_a_record_list.empty())
+            if (!parent_ns_server_a_record_list.empty())
             {
-                // TODO some dns query to get current zone SOA and A and AAAA
+                // TODO some dns query to get current zone NS and A and AAAA
                 //
                 if (1 /*succeed*/)
                     break;
             }
         }
-        // we now should have SOA and A/AAA on _zone_storage, so just do resolve again
+        // we now should have NS and A/AAA on _zone_storage, so just do resolve again
         // should be free about lock here
         return _nested_resolve_zone(name);
     }
