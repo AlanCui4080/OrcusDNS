@@ -1,7 +1,6 @@
 #pragma once
 
 #include "message.hpp"
-#include <algorithm>
 #include <boost/asio/ip/address.hpp>
 #include <boost/thread.hpp>
 #include <cstddef>
@@ -93,7 +92,6 @@ namespace orcusdns
         using locked_rr_list_t = std::pair<std::shared_mutex, std::vector<record>>;
 
     private:
-        std::mutex _mutex;
         config&    _config;
 
         // note: an SOA record must be inserted with A AAA record before unlock the mutex, also,

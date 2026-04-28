@@ -137,6 +137,6 @@ namespace orcusdns
     };
     static_assert(
         sizeof(soa_postfix) == 20,
-        "sizeof struct soa_postfix is not equal to 16 bytes, is that packed?"
+        "sizeof struct soa_postfix is not equal to 20 bytes, is that packed?"
     );
 } // namespace orcusdns

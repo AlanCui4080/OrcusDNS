@@ -75,7 +75,6 @@ server::peer_t server::_peer_get()
 
 [[noreturn]] void server::serve()
 {
-    std::unique_lock lock{ _mutex };
     spdlog::info("server::serve: got overall server lock");
 
     for (size_t i = 0; i < _thread_num; i++)
