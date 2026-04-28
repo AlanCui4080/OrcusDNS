@@ -20,6 +20,8 @@ server::server(config& config)
     , _peer_avail_semaphore(0)
     , _peer_list(_max_concurrency)
 {
+    _socket.set_option(asio::ip::v6_only{ false });
+    
     _peer_enlarge(_reserved_concurrency);
 }
 
