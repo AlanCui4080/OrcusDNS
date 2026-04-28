@@ -7,6 +7,7 @@
 #include "config.hpp"
 #include "resolver.hpp"
 #include "server.hpp"
+#include <stop_token>
 
 using namespace orcusdns;
 
@@ -24,9 +25,9 @@ server::server(config& config)
 
 server::~server()
 {
+    _work_guard.reset();
     for (auto& v : _worker_thread_pool)
     {
-        v.request_stop();
         v.join();
     }
     peer_t peer;
@@ -96,7 +97,7 @@ server::peer_t server::_peer_get()
                 // let the io thread to issue next transaction
                 _io_semaphore.release();
 
-                auto udp_quresolverery = resolver{_config};
+                auto udp_quresolverery = resolver{ _config };
                 udp_quresolverery.resolve(peer.buffer, len);
 
                 _peer_list.push(peer);
