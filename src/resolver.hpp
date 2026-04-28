@@ -88,36 +88,35 @@ namespace orcusdns
     class resolver
     {
     public:
-        using address_t         = asio::ip::address;
-        using lock_t            = boost::upgrade_lock<std::shared_mutex>;
-        using rolock_t          = std::shared_lock<std::shared_mutex>;
-        using rwlock_t          = std::unique_lock<std::shared_mutex>;
-        using upgrade_to_rwlock = boost::upgrade_to_unique_lock<std::shared_mutex>;
+        using address_t = asio::ip::address;
 
-        using record_list_t = std::pair<std::shared_mutex, std::vector<record>>;
+        using locked_rr_list_t = std::pair<std::shared_mutex, std::vector<record>>;
 
     private:
         std::mutex _mutex;
         config&    _config;
 
         // note: an SOA record must be inserted with A AAA record before unlock the mutex, also,
-        // they should be expired at the same time. a zone must be locked before remove, due to any
-        // insert/emplace/remove on map will not invalidate the iterator, a operation on
-        // record_list_t will not lock the map. so, MUST lock the zone_t lock before unlock the
-        // zone_storage lock
-        std::shared_mutex                    _zone_storage_mutex;
-        std::map<std::string, record_list_t> _zone_storage;
+        // they should be expired at the same time.
+        // the shared_mutex should be release immdately after got the iterator
+        std::shared_mutex                       _zone_storage_mutex;
+        std::map<std::string, locked_rr_list_t> _zone_storage;
+
+        std::jthread _cleaner_thread;
 
     public:
         resolver(config& config);
         ~resolver() = default;
 
         // resolve a domain by query
-        using zone_t = std::pair<lock_t, decltype(_zone_storage)::const_iterator>;
-
+        using zone_t =
+            std::pair<std::shared_lock<std::shared_mutex>, decltype(_zone_storage)::const_iterator>;
+        using zone_it_t = decltype(resolver::_zone_storage)::iterator;
         zone_t resolve(uint8_t* buffer, size_t len);
 
     private:
+        std::optional<zone_it_t> _get_zone_it(const std::string& name);
+
         // resolve a zone by qname and type
         zone_t _nested_resolve_zone(const std::string& name);
     };

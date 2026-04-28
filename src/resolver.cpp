@@ -98,7 +98,7 @@ resolver::resolver(config& config)
         root_list.emplace_back(".", std::move(aaaa), std::move(infix_aaaa));
     }
 
-    rwlock_t storage_lock{ _zone_storage_mutex };
+    std::unique_lock storage_lock{ _zone_storage_mutex };
     _zone_storage.emplace(
         std::piecewise_construct,
         std::forward_as_tuple("."),
@@ -108,6 +108,24 @@ resolver::resolver(config& config)
             std::forward_as_tuple(std::move(root_list))
         )
     );
+
+    _cleaner_thread = std::jthread{ [this]() {
+        std::shared_lock lock{ _zone_storage_mutex };
+        for (auto& [name, locked_rr_list] : _zone_storage)
+        {
+            auto& [rr_list_mutex, rr_list] = locked_rr_list;
+            rr_list_mutex.lock_shared();
+            if (std::ranges::any_of(rr_list, &record::is_expired))
+            {
+                std::unique_lock ulock(rr_list_mutex);
+                std::erase_if(rr_list, [](const record& r) { return r.is_expired(); });
+            }
+            else
+            {
+                rr_list_mutex.unlock_shared();
+            }
+        };
+    } };
 }
 
 resolver::zone_t resolver::resolve(uint8_t* buffer, size_t len)
@@ -178,12 +196,50 @@ resolver::zone_t resolver::resolve(uint8_t* buffer, size_t len)
     return _nested_resolve_zone(qname.to_string());
 }
 
+std::optional<resolver::zone_it_t> resolver::_get_zone_it(const std::string& name)
+{
+    std::shared_lock lock(_zone_storage);
+
+    auto it = _zone_storage.find(name);
+
+    return it != _zone_storage.end() ? std::make_optional(it) : std::nullopt;
+}
+
 resolver::zone_t resolver::_nested_resolve_zone(const std::string& name)
 {
-    lock_t rr_storage_lock{ _zone_storage_mutex };
-    auto   rr_list_it = _zone_storage.find(name);
-    if (rr_list_it == _zone_storage.end() || rr_list_it->second.second.empty())
+    auto rr_list_it                                = _get_zone_it(name);
+    auto& [current_rr_list_mutex, current_rr_list] = rr_list_it.value()->second;
+
+    current_rr_list_mutex.lock_shared();
+    if (rr_list_it.has_value() && !current_rr_list.empty())
     {
+        if (std::ranges::any_of(current_rr_list, &record::is_expired))
+        {
+            current_rr_list_mutex.unlock_shared();
+            current_rr_list_mutex.lock();
+            std::unique_lock rr_list_lock{ current_rr_list_mutex };
+            // erase the expired rr
+            std::erase_if(current_rr_list, [](const record& r) { return r.is_expired(); });
+
+            if (current_rr_list.empty())
+            {
+                // list is empty due to erasing, just do nesting
+                rr_list_lock.unlock();
+                return _nested_resolve_zone(name);
+            }
+            current_rr_list_mutex.unlock();
+        }
+        else
+        {
+            current_rr_list_mutex.unlock_shared();
+        }
+
+        return { std::shared_lock{ current_rr_list_mutex }, rr_list_it.value() };
+    }
+    else
+    {
+        current_rr_list_mutex.unlock_shared();
+
         // this domain is not cached, do nested query
         if (name == ".")
         {
@@ -191,16 +247,22 @@ resolver::zone_t resolver::_nested_resolve_zone(const std::string& name)
         }
 
         auto parent_zone_it = _nested_resolve_zone(name.substr(name.find('.') + 1));
-        auto parent_zone_list_soa_view =
-            std::views::filter(parent_zone_it.second->second.second, [](const record& r) {
+        auto& [parent_zone_rr_list_mutex, parent_zone_rr_list] = parent_zone_it.second->second;
+        auto parent_zone_rr_list_soa_view =
+            std::views::filter(parent_zone_rr_list, [](const record& r) {
                 return r.type() == dns_type::TYPE_SOA;
             });
 
-        for (const auto& v : parent_zone_list_soa_view)
+        for (const auto& v : parent_zone_rr_list_soa_view)
         {
-            auto     parent_soa_server_rr_list_it = _zone_storage.find(v.name());
-            auto&    parent_soa_server_rr_list    = parent_soa_server_rr_list_it->second.second;
-            rolock_t parent_soa_server_rr_list_lock{ parent_soa_server_rr_list_it->second.first };
+            auto parent_soa_server_rr_list_it = _get_zone_it(v.name());
+            if (!parent_soa_server_rr_list_it.has_value())
+                assert("a SOA record have no matched A or AAAA record for server" && 0);
+
+            auto& [parent_soa_server_rr_list_mutex, parent_soa_server_rr_list] =
+                parent_soa_server_rr_list_it.value()->second;
+
+            std::shared_lock parent_soa_server_rr_list_lock{ parent_soa_server_rr_list_mutex };
 
             auto parent_soa_server_a_record_list =
                 std::views::filter(parent_soa_server_rr_list, [](const record& r) {
@@ -228,35 +290,7 @@ resolver::zone_t resolver::_nested_resolve_zone(const std::string& name)
             }
         }
         // we now should have SOA and A/AAA on _zone_storage, so just do resolve again
+        // should be free about lock here
         return _nested_resolve_zone(name);
-    }
-    else
-    {
-        auto& rr_list = rr_list_it->second.second;
-        if (std::ranges::any_of(rr_list, &record::is_expired))
-        {
-            rwlock_t rr_list_lock{ rr_list_it->second.first };
-            // erase the expired rr
-            std::erase_if(rr_list, [](const record& r) { return r.is_expired(); });
-
-            // moved to cleaning thread
-            // if (rr_list.empty())
-            // {
-            //     upgrade_to_rwlock rw_rr_storage_lock{ rr_storage_lock };
-            //     rr_list_lock.unlock();
-            //     // so, all rr on this zone is expired and erased by us
-            //     _zone_storage.erase(rr_list_it);
-
-            //     return _nested_resolve_zone(name);
-            // }
-
-            if (rr_list.empty())
-            {
-                // list is empty due to erasing, just do nesting
-                return _nested_resolve_zone(name);
-            }
-        }
-
-        return { lock_t{ rr_list_it->second.first }, rr_list_it };
     }
 }
