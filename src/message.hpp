@@ -1,12 +1,9 @@
 #pragma once
 
-#include "resolver.hpp"
-#include <bit>
 #include <boost/endian.hpp>
 #include <boost/endian/arithmetic.hpp>
 #include <boost/predef.h>
 #include <cstdint>
-#include <span>
 
 #if BOOST_ENDIAN_LITTLE_BYTE
 #define _ORCUSDNS_IS_LITTLE_ENDIAN (1)
@@ -19,6 +16,7 @@
 namespace orcusdns
 {
     using big_uint16_t = boost::endian::big_uint16_t;
+    using big_uint32_t = boost::endian::big_uint32_t;
 
     enum dns_rcode
     {
@@ -121,23 +119,24 @@ namespace orcusdns
     {
         big_uint16_t rtype;
         big_uint16_t rclass; // RFC cannonical name is CLASS, but it's a key word in C++
-        big_uint16_t ttl;
+        big_uint32_t ttl;
         big_uint16_t rdlength;
     };
     static_assert(
-        sizeof(record_infix) == 8,
-        "sizeof struct record_infix is not equal to 8 bytes, is that packed?"
+        sizeof(record_infix) == 10,
+        "sizeof struct record_infix is not equal to 10 bytes, is that packed?"
     );
 
     struct soa_postfix
     {
-        big_uint16_t serial;
-        big_uint16_t refresh;
-        big_uint16_t retry;
-        big_uint16_t minimum;
+        big_uint32_t serial;
+        big_uint32_t refresh;
+        big_uint32_t retry;
+        big_uint32_t expire;
+        big_uint32_t minimum;
     };
     static_assert(
-        sizeof(soa_postfix) == 8,
-        "sizeof struct soa_postfix is not equal to 8 bytes, is that packed?"
+        sizeof(soa_postfix) == 20,
+        "sizeof struct soa_postfix is not equal to 16 bytes, is that packed?"
     );
 } // namespace orcusdns
